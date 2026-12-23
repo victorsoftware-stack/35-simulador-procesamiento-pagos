@@ -1,0 +1,102 @@
+name: KoraPay Sandbox CI/CD & Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-and-typecheck:
+    name: Lint & Type-Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run type-check
+      - run: npm run lint
+
+  unit-and-integration-tests:
+    name: Unit & Integration Tests (PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: korapay
+          POSTGRES_PASSWORD: korapay_test_password
+          POSTGRES_DB: korapay_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://korapay:korapay_test_password@127.0.0.1:5432/korapay_test
+      DIRECT_URL: postgresql://korapay:korapay_test_password@127.0.0.1:5432/korapay_test
+      APP_SECRET: ci-test-secret-key-minimum-32-characters-long
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run db:push
+      - run: npm run test:unit
+      - run: npm run test:integration
+
+  e2e-tests:
+    name: Functional E2E Tests (Playwright)
+    runs-on: ubuntu-latest
+    needs: [lint-and-typecheck, unit-and-integration-tests]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: korapay
+          POSTGRES_PASSWORD: korapay_test_password
+          POSTGRES_DB: korapay_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://korapay:korapay_test_password@127.0.0.1:5432/korapay_e2e
+      DIRECT_URL: postgresql://korapay:korapay_test_password@127.0.0.1:5432/korapay_e2e
+      APP_SECRET: ci-e2e-secret-key-minimum-32-characters-long
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run db:push
+      - run: npm run db:seed
+      - run: npm run build
+      - run: npm run test:e2e
+
+  security-audit:
+    name: OWASP & Security Verification
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run test:security
+      - name: Dependency Vulnerability Audit
+        run: npm audit --omit=dev --audit-level=high
